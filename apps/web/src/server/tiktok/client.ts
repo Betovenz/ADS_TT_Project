@@ -26,20 +26,63 @@ export type TikTokCampaignSnapshot = {
   roi: number;
 };
 
+function parseCookieMap(cookie: string) {
+  const map: Record<string, string> = {};
+  cookie.split(";").forEach((part) => {
+    const [rawKey, ...valueParts] = part.trim().split("=");
+    const key = rawKey?.trim();
+    if (!key) return;
+    map[key] = valueParts.join("=").trim();
+  });
+  return map;
+}
+
+function buildSignedParams(cookie: string) {
+  const cookies = parseCookieMap(cookie);
+  const query: Record<string, string> = {};
+  const headers: Record<string, string> = {};
+
+  if (cookies.msToken) query.msToken = cookies.msToken;
+  if (cookies.tt_ticket_guard_client_data) {
+    headers["Tt-Ticket-Guard-Client-Data"] = cookies.tt_ticket_guard_client_data;
+  }
+
+  const csrfToken =
+    cookies["x-creative-csrf-token"] ||
+    cookies.csrftoken ||
+    cookies.tt_csrf_token ||
+    cookies.passport_csrf_token;
+  if (csrfToken) {
+    headers["X-Secsdk-Csrf-Token"] = csrfToken;
+    headers["X-CSRFToken"] = csrfToken;
+  }
+
+  return { query, headers };
+}
+
 function sellerHeaders(cookie: string, extra?: Record<string, string>) {
   return {
     cookie,
     origin: SELLER_ORIGIN,
     referer: `${SELLER_ORIGIN}/homepage?is_new_connect=0&shop_region=TH`,
-    "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome Safari/537.36",
     "content-type": "application/json",
     ...extra,
   };
 }
 
-function extractCookieValue(cookie: string, key: string) {
-  const match = cookie.match(new RegExp(`(?:^|;\\s*)${key}=([^;]+)`));
-  return match ? decodeURIComponent(match[1]) : "";
+function defaultRiskInfo() {
+  return {
+    cookie_enabled: true,
+    screen_width: 1920,
+    screen_height: 1080,
+    browser_language: "en-US",
+    browser_name: "Mozilla",
+    browser_online: true,
+    browser_platform: "Win32",
+    browser_version: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome Safari/537.36",
+    timezone_name: "Asia/Bangkok",
+  };
 }
 
 export async function verifyTikTokCookie(cookieValue: string): Promise<SellerProfileResult> {
@@ -56,7 +99,8 @@ export async function verifyTikTokCookie(cookieValue: string): Promise<SellerPro
       return { ok: false, error: data?.message ?? "Cookie หมดอายุหรือไม่ถูกต้อง" };
     }
 
-    const sellerId = String(data?.data?.seller_id ?? extractCookieValue(cookie, "oec_seller_id_unified_seller_env") ?? "");
+    const cookies = parseCookieMap(cookie);
+    const sellerId = String(data?.data?.seller_id ?? cookies.oec_seller_id_unified_seller_env ?? "");
     const shopId = String(data?.data?.shop_id ?? sellerId);
     const sellerName = String(data?.data?.seller_name ?? data?.data?.shop_name ?? "TikTok Seller");
 
@@ -94,22 +138,47 @@ export async function fetchTikTokCampaigns(
     oec_seller_id: sellerId,
     aadvid: advId,
   });
+  const signed = buildSignedParams(cookie);
+  Object.entries(signed.query).forEach(([k, v]) => queryString.set(k, v));
 
-  const today = new Date().toISOString().slice(0, 10);
+  const now = Date.now();
+  const start = now - 7 * 24 * 60 * 60 * 1000;
   const body = {
-    advertiser_id: advId,
-    shop_id: ids.shopId || sellerId,
-    campaign_type: 2,
-    start_date: today,
-    end_date: today,
+    campaign_shop_automation_type: 2,
+    start_time: start,
+    end_time: now,
+    filters: [
+      {
+        field: "campaign_status",
+        filter_type: 0,
+        in_field_values: ["delivery_ok", "not_delivery", "not_enable"],
+      },
+    ],
+    order_field: "cost",
+    order_type: 1,
     page: 1,
     page_size: 50,
+    query_list: [
+      "campaign_id",
+      "campaign_name",
+      "campaign_primary_status",
+      "campaign_opt_status",
+      "campaign_status",
+      "campaign_budget",
+      "template_ad_roas_bid",
+      "lod_shop_billed_cost",
+      "lod_shop_cost",
+      "lod_shop_onsite_roi2_shopping_sku",
+      "lod_shop_cost_per_onsite_roi2_shopping_sku",
+      "lod_shop_onsite_roi2_shopping_value",
+      "lod_shop_onsite_roi2_shopping",
+    ],
   };
 
   try {
     const response = await fetch(`${SELLER_ORIGIN}${CAMPAIGN_LIST_PATH}?${queryString.toString()}`, {
       method: "POST",
-      headers: sellerHeaders(cookie),
+      headers: sellerHeaders(cookie, signed.headers),
       body: JSON.stringify(body),
       cache: "no-store",
     });
@@ -120,23 +189,25 @@ export async function fetchTikTokCampaigns(
 
     const table = Array.isArray(data?.data?.table) ? data.data.table : [];
     const campaigns: TikTokCampaignSnapshot[] = table.map((row: Record<string, unknown>) => {
-      const cost = Number(row.cost ?? row.stat_cost ?? 0);
-      const orders = Number(row.sku_orders ?? row.orders ?? 0);
-      const gmv = Number(row.gross_revenue ?? row.gmv ?? 0);
-      const roi = Number(row.roi ?? (cost > 0 ? gmv / cost : 0));
-      const cpa = orders > 0 ? Number((cost / orders).toFixed(2)) : 0;
+      const cost = Number(row.lod_shop_cost ?? row.lod_shop_billed_cost ?? row.cost ?? 0);
+      const orders = Number(row.lod_shop_onsite_roi2_shopping_sku ?? row.sku_orders ?? 0);
+      const gmv = Number(row.lod_shop_onsite_roi2_shopping_value ?? row.gross_revenue ?? 0);
+      const cpa = Number(row.lod_shop_cost_per_onsite_roi2_shopping_sku ?? (orders > 0 ? cost / orders : 0));
+      const roi = Number(row.lod_shop_onsite_roi2_shopping ?? (cost > 0 ? gmv / cost : 0));
+      const rawStatus = String(row.campaign_status ?? row.campaign_primary_status ?? "not_enable");
+      const normalizedStatus = rawStatus === "delivery_ok" ? "ACTIVE" : rawStatus === "not_enable" ? "PAUSED" : rawStatus;
 
       return {
         campaign_id: String(row.campaign_id ?? ""),
         campaign_name: String(row.campaign_name ?? "Untitled"),
         campaign_type: "live",
-        delivery_status: String(row.delivery_status ?? row.operation_status ?? "PAUSED"),
-        daily_budget: Number(row.budget ?? row.daily_budget ?? 0),
-        target_roi: Number(row.target_roi ?? row.roas_bid ?? 0),
-        cost,
-        gmv,
+        delivery_status: normalizedStatus,
+        daily_budget: Number(row.campaign_budget ?? row.budget ?? 0),
+        target_roi: Number(row.template_ad_roas_bid ?? row.target_roi ?? 0),
+        cost: Number(cost.toFixed(2)),
+        gmv: Number(gmv.toFixed(2)),
         orders,
-        cpa,
+        cpa: Number(cpa.toFixed(2)),
         roi: Number(roi.toFixed(2)),
       };
     });
@@ -153,17 +224,20 @@ export async function updateTikTokCampaignStatus(
   campaignId: string,
   operation: 1 | 2,
 ): Promise<{ ok: boolean; error?: string }> {
+  const cookie = cookieValue.trim();
   const queryString = new URLSearchParams({
     locale: "th",
     language: "th",
     oec_seller_id: ids.sellerId || ids.shopId,
     aadvid: ids.advertiserId,
   });
+  const signed = buildSignedParams(cookie);
+  Object.entries(signed.query).forEach(([k, v]) => queryString.set(k, v));
 
   try {
     const response = await fetch(`${SELLER_ORIGIN}${CAMPAIGN_STATUS_PATH}?${queryString.toString()}`, {
       method: "POST",
-      headers: sellerHeaders(cookieValue.trim()),
+      headers: sellerHeaders(cookie, signed.headers),
       body: JSON.stringify({ campaign_list: [campaignId], operation }),
       cache: "no-store",
     });
@@ -183,21 +257,24 @@ export async function updateTikTokCampaignBudget(
   campaignId: string,
   nextBudget: number,
 ): Promise<{ ok: boolean; error?: string }> {
+  const cookie = cookieValue.trim();
   const queryString = new URLSearchParams({
     locale: "th",
     language: "th",
     oec_seller_id: ids.sellerId || ids.shopId,
     aadvid: ids.advertiserId,
   });
+  const signed = buildSignedParams(cookie);
+  Object.entries(signed.query).forEach(([k, v]) => queryString.set(k, v));
 
   try {
     const response = await fetch(`${SELLER_ORIGIN}${BUDGET_UPDATE_PATH}?${queryString.toString()}`, {
       method: "POST",
-      headers: sellerHeaders(cookieValue.trim()),
+      headers: sellerHeaders(cookie, signed.headers),
       body: JSON.stringify({
-        advertiser_id: ids.advertiserId,
         campaign_id: campaignId,
-        budget: Math.round(nextBudget),
+        update_field: { budget: Math.round(nextBudget) },
+        risk_info: defaultRiskInfo(),
       }),
       cache: "no-store",
     });
