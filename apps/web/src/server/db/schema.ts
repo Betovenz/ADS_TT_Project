@@ -31,6 +31,25 @@ export async function ensureWebSchema() {
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   )`);
 
+  await query(`CREATE TABLE IF NOT EXISTS tt_campaign_snapshots (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    tt_account_id INT NOT NULL,
+    campaign_id VARCHAR(64) NOT NULL,
+    campaign_name VARCHAR(255) NOT NULL,
+    campaign_type VARCHAR(32) NOT NULL DEFAULT 'live',
+    delivery_status VARCHAR(64) NOT NULL DEFAULT 'PAUSED',
+    daily_budget DECIMAL(12,2) NOT NULL DEFAULT 0,
+    target_roi DECIMAL(8,2) NOT NULL DEFAULT 0,
+    cost DECIMAL(12,2) NOT NULL DEFAULT 0,
+    gmv DECIMAL(12,2) NOT NULL DEFAULT 0,
+    orders INT NOT NULL DEFAULT 0,
+    cpa DECIMAL(12,2) NOT NULL DEFAULT 0,
+    roi DECIMAL(8,2) NOT NULL DEFAULT 0,
+    synced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_user_tt_campaign (user_id, campaign_id)
+  )`);
+
   await query(`CREATE TABLE IF NOT EXISTS tt_campaign_rules (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
@@ -40,6 +59,7 @@ export async function ensureWebSchema() {
     target_campaign_id VARCHAR(64) NULL,
     condition_json JSON NOT NULL,
     action_json JSON NOT NULL,
+    cooldown_minutes INT NOT NULL DEFAULT 30,
     dry_run TINYINT(1) NOT NULL DEFAULT 1,
     enabled TINYINT(1) NOT NULL DEFAULT 1,
     last_run_at TIMESTAMP NULL,

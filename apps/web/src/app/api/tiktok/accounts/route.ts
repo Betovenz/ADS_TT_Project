@@ -30,8 +30,16 @@ export async function POST(request: NextRequest) {
 
   const verified = await verifyTikTokCookie(cookieValue);
   await query(
-    "INSERT INTO tt_seller_accounts (user_id, account_name, cookie_value, cookie_status, last_checked_at) VALUES (?, ?, ?, ?, NOW())",
-    [session.id, customName || verified.sellerName || "TikTok Shop", cookieValue, verified.ok ? "healthy" : "need_login"],
+    "INSERT INTO tt_seller_accounts (user_id, account_name, seller_id, shop_id, advertiser_id, cookie_value, cookie_status, last_checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())",
+    [
+      session.id,
+      customName || verified.sellerName || "TikTok Shop",
+      verified.sellerId || null,
+      verified.shopId || null,
+      verified.advertiserId || null,
+      cookieValue,
+      verified.ok ? "healthy" : "need_login",
+    ],
   );
   return NextResponse.json({ ok: true, status: verified.ok ? "healthy" : "need_login", message: verified.error ?? "บันทึกบัญชีสำเร็จ" });
 }

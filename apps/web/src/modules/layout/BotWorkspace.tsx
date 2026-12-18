@@ -2,14 +2,12 @@
 
 import { useEffect, useState } from "react";
 import type { UserSession } from "@/modules/auth/LoginScreen";
+import type { TtAccount, TtCampaign, TtLog, TtRule } from "@/modules/shared/types";
+import { CampaignsView } from "@/modules/campaigns/CampaignsView";
+import { RulesView } from "@/modules/rules/RulesView";
+import { LogsView } from "@/modules/logs/LogsView";
 
 type PageKey = "dashboard" | "accounts" | "campaigns" | "rules" | "logs";
-
-type TtAccount = {
-  id: number;
-  account_name: string;
-  cookie_status: string;
-};
 
 const NAV_ITEMS: Array<{ key: PageKey; label: string }> = [
   { key: "dashboard", label: "ภาพรวม" },
@@ -22,18 +20,34 @@ const NAV_ITEMS: Array<{ key: PageKey; label: string }> = [
 export function BotWorkspace({ session, onLogout }: { session: UserSession; onLogout: () => void }) {
   const [page, setPage] = useState<PageKey>("dashboard");
   const [accounts, setAccounts] = useState<TtAccount[]>([]);
+  const [campaigns, setCampaigns] = useState<TtCampaign[]>([]);
+  const [rules, setRules] = useState<TtRule[]>([]);
+  const [logs, setLogs] = useState<TtLog[]>([]);
   const [accountName, setAccountName] = useState("");
   const [cookieValue, setCookieValue] = useState("");
   const [notice, setNotice] = useState("");
 
-  async function loadAccounts() {
-    const res = await fetch("/api/tiktok/accounts");
-    const data = await res.json().catch(() => ({}));
-    if (data.ok) setAccounts(data.accounts ?? []);
+  async function reloadAll() {
+    const [accRes, campRes, ruleRes, logRes] = await Promise.all([
+      fetch("/api/tiktok/accounts"),
+      fetch("/api/tiktok/campaigns"),
+      fetch("/api/rules"),
+      fetch("/api/logs"),
+    ]);
+    const [accData, campData, ruleData, logData] = await Promise.all([
+      accRes.json().catch(() => ({})),
+      campRes.json().catch(() => ({})),
+      ruleRes.json().catch(() => ({})),
+      logRes.json().catch(() => ({})),
+    ]);
+    if (accData.ok) setAccounts(accData.accounts ?? []);
+    if (campData.ok) setCampaigns(campData.campaigns ?? []);
+    if (ruleData.ok) setRules(ruleData.rules ?? []);
+    if (logData.ok) setLogs(logData.logs ?? []);
   }
 
   useEffect(() => {
-    void loadAccounts();
+    void reloadAll();
   }, []);
 
   async function connectAccount(event: React.FormEvent) {
@@ -52,8 +66,12 @@ export function BotWorkspace({ session, onLogout }: { session: UserSession; onLo
     setAccountName("");
     setCookieValue("");
     setNotice(data.message ?? "บันทึกบัญชีสำเร็จ");
-    await loadAccounts();
+    await reloadAll();
   }
+
+  const totalCost = campaigns.reduce((sum, c) => sum + Number(c.cost ?? 0), 0);
+  const totalOrders = campaigns.reduce((sum, c) => sum + Number(c.orders ?? 0), 0);
+  const activeRulesCount = rules.filter((r) => r.enabled).length;
 
   return (
     <div className="min-h-screen flex bg-slate-100 text-slate-900">
@@ -86,25 +104,29 @@ export function BotWorkspace({ session, onLogout }: { session: UserSession; onLo
         </div>
       </aside>
 
-      <main className="flex-1 p-6 space-y-6">
+      <main className="flex-1 p-6 space-y-6 overflow-x-hidden">
         <header className="flex items-center justify-between">
           <h1 className="text-2xl font-black">{NAV_ITEMS.find((n) => n.key === page)?.label}</h1>
           <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-bold text-blue-700">TikTok Seller Direct</span>
         </header>
 
         {page === "dashboard" && (
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-4">
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <p className="text-xs font-bold text-slate-500">ร้านค้า TikTok ที่เชื่อมต่อ</p>
+              <p className="text-xs font-bold text-slate-500">ร้านค้า TikTok</p>
               <p className="mt-2 text-3xl font-black">{accounts.length}</p>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <p className="text-xs font-bold text-slate-500">กฎบอทอัตโนมัติ</p>
-              <p className="mt-2 text-3xl font-black">พร้อมใช้งาน Phase 3</p>
+              <p className="text-xs font-bold text-slate-500">ใช้จ่ายวันนี้ (รวม)</p>
+              <p className="mt-2 text-3xl font-black">{totalCost.toLocaleString("th-TH")}</p>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <p className="text-xs font-bold text-slate-500">สถานะระบบ</p>
-              <p className="mt-2 text-3xl font-black text-emerald-600">Online</p>
+              <p className="text-xs font-bold text-slate-500">ออเดอร์วันนี้ (รวม)</p>
+              <p className="mt-2 text-3xl font-black text-emerald-600">{totalOrders}</p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <p className="text-xs font-bold text-slate-500">กฎบอทที่เปิดใช้งาน</p>
+              <p className="mt-2 text-3xl font-black text-blue-600">{activeRulesCount}</p>
             </div>
           </div>
         )}
@@ -123,17 +145,18 @@ export function BotWorkspace({ session, onLogout }: { session: UserSession; onLo
             <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-50 text-xs text-slate-500">
-                  <tr><th className="px-4 py-3">ชื่อร้าน</th><th>สถานะ Cookie</th></tr>
+                  <tr><th className="px-4 py-3">ชื่อร้าน</th><th>Advertiser ID</th><th>สถานะ Cookie</th></tr>
                 </thead>
                 <tbody>
                   {accounts.map((acc) => (
                     <tr key={acc.id} className="border-t border-slate-100">
                       <td className="px-4 py-3 font-bold">{acc.account_name}</td>
-                      <td><span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-700">{acc.cookie_status}</span></td>
+                      <td><code>{acc.advertiser_id || "-"}</code></td>
+                      <td><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${acc.cookie_status === "healthy" ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}>{acc.cookie_status}</span></td>
                     </tr>
                   ))}
                   {accounts.length === 0 && (
-                    <tr><td colSpan={2} className="px-4 py-6 text-center text-xs text-slate-400">ยังไม่มีร้านค้า TikTok ที่เชื่อมต่อ</td></tr>
+                    <tr><td colSpan={3} className="px-4 py-6 text-center text-xs text-slate-400">ยังไม่มีร้านค้า TikTok ที่เชื่อมต่อ</td></tr>
                   )}
                 </tbody>
               </table>
@@ -141,12 +164,9 @@ export function BotWorkspace({ session, onLogout }: { session: UserSession; onLo
           </div>
         )}
 
-        {(page === "campaigns" || page === "rules" || page === "logs") && (
-          <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-            <p className="text-base font-bold text-slate-700">โมดูล {NAV_ITEMS.find((n) => n.key === page)?.label} พร้อมสำหรับต่อยอดใน Phase 2–3</p>
-            <p className="mt-1 text-xs text-slate-400">เชื่อมต่อ Cookie ในแท็บ &quot;บัญชี TikTok Seller&quot; ก่อนเพื่อดึงแคมเปญจริง</p>
-          </div>
-        )}
+        {page === "campaigns" && <CampaignsView accounts={accounts} campaigns={campaigns} onReload={reloadAll} />}
+        {page === "rules" && <RulesView accounts={accounts} campaigns={campaigns} rules={rules} onReload={reloadAll} />}
+        {page === "logs" && <LogsView logs={logs} onReload={reloadAll} />}
       </main>
     </div>
   );
