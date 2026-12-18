@@ -1,0 +1,67 @@
+services:
+  ads-tt-mysql:
+    image: mariadb:10.11
+    container_name: ads-tt-mysql
+    restart: unless-stopped
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    environment:
+      MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "yes"
+      MARIADB_DATABASE: ads_tt_project
+      TZ: Asia/Bangkok
+    ports:
+      - "127.0.0.1:3308:3306"
+    volumes:
+      - ads_tt_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 -uroot --silent || mysqladmin ping -h 127.0.0.1 -uroot --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+
+  ads-tt-web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+    container_name: ads-tt-web
+    restart: unless-stopped
+    depends_on:
+      ads-tt-mysql:
+        condition: service_healthy
+    environment:
+      DB_HOST: ads-tt-mysql
+      DB_PORT: "3306"
+      DB_USER: root
+      DB_PASSWORD: ""
+      DB_NAME: ads_tt_project
+      ADMIN_LICENSE_KEY: ${ADMIN_LICENSE_KEY:-Toz-TT-2026}
+      SESSION_SECRET: ${SESSION_SECRET:-ads-tt-session-secret-change-me}
+      NODE_ENV: production
+      TZ: Asia/Bangkok
+    ports:
+      - "3006:3006"
+
+  ads-tt-admin:
+    build:
+      context: ./apps/admin
+      dockerfile: Dockerfile
+    container_name: ads-tt-admin
+    restart: unless-stopped
+    depends_on:
+      ads-tt-mysql:
+        condition: service_healthy
+    environment:
+      DB_HOST: ads-tt-mysql
+      DB_PORT: "3306"
+      DB_USER: root
+      DB_PASSWORD: ""
+      DB_NAME: ads_tt_project
+      ADMIN_LICENSE_KEY: ${ADMIN_LICENSE_KEY:-Toz-TT-2026}
+      SESSION_SECRET: ${SESSION_SECRET:-ads-tt-session-secret-change-me}
+      NODE_ENV: production
+      TZ: Asia/Bangkok
+    ports:
+      - "3007:3007"
+
+volumes:
+  ads_tt_mysql_data:
