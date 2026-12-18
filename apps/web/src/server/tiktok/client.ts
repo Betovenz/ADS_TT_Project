@@ -251,6 +251,158 @@ export async function updateTikTokCampaignStatus(
   }
 }
 
+const CREATE_PATH = "/oec_ads/shopping/v1/creation/all_ad_data/create";
+const IDENTITY_LIST_PATH = "/oec_ads/shopping/v1/creation/identity_list";
+
+export type TikTokLiveIdentity = {
+  id: string;
+  name: string;
+  handle: string;
+  identity_payload: Record<string, unknown>;
+};
+
+export async function fetchTikTokLiveIdentities(
+  cookieValue: string,
+  ids: { sellerId: string; shopId: string; advertiserId: string },
+): Promise<{ ok: boolean; identities: TikTokLiveIdentity[]; error?: string }> {
+  const cookie = cookieValue.trim();
+  const sellerId = ids.sellerId || ids.shopId;
+  const advId = ids.advertiserId;
+  if (!cookie || !sellerId || !advId) {
+    return { ok: false, identities: [], error: "ข้อมูล seller_id หรือ advertiser_id ไม่ครบ" };
+  }
+
+  const queryString = new URLSearchParams({
+    locale: "th",
+    language: "th",
+    oec_seller_id: sellerId,
+    aadvid: advId,
+    shop_id: ids.shopId || sellerId,
+    advertiser_id: advId,
+    promotion_flow_type: "2",
+  });
+  const signed = buildSignedParams(cookie);
+  Object.entries(signed.query).forEach(([k, v]) => queryString.set(k, v));
+
+  try {
+    const response = await fetch(`${SELLER_ORIGIN}${IDENTITY_LIST_PATH}?${queryString.toString()}`, {
+      headers: sellerHeaders(cookie, signed.headers),
+      cache: "no-store",
+    });
+    const data = await response.json().catch(() => ({}));
+    const rawList = data?.data?.identity_list ?? data?.data?.list ?? [];
+    if (!response.ok || !Array.isArray(rawList)) {
+      return { ok: false, identities: [], error: data?.msg ?? "ดึงบัญชี Live ไม่สำเร็จ" };
+    }
+
+    const identities: TikTokLiveIdentity[] = rawList.map((item: Record<string, unknown>) => ({
+      id: String(item.id ?? item.tt_uid ?? item.tt_asset_id ?? ""),
+      name: String(item.name ?? item.nick_name ?? item.handle ?? "TikTok Live"),
+      handle: String(item.handle ?? item.unique_id ?? ""),
+      identity_payload: item,
+    }));
+    return { ok: true, identities };
+  } catch (err) {
+    return { ok: false, identities: [], error: err instanceof Error ? err.message : "ดึงบัญชี Live ไม่สำเร็จ" };
+  }
+}
+
+export async function createTikTokLiveCampaign(
+  cookieValue: string,
+  ids: { sellerId: string; shopId: string; advertiserId: string },
+  input: { campaignName: string; budget: number; roi: number; identityList: Array<Record<string, unknown>> },
+): Promise<{ ok: boolean; campaignId?: string; error?: string }> {
+  const cookie = cookieValue.trim();
+  const sellerId = ids.sellerId || ids.shopId;
+  const shopId = ids.shopId || sellerId;
+  const advId = ids.advertiserId;
+  if (!cookie || !sellerId || !advId) {
+    return { ok: false, error: "ข้อมูล seller_id หรือ advertiser_id ไม่ครบ" };
+  }
+
+  const queryString = new URLSearchParams({
+    locale: "th",
+    language: "th",
+    oec_seller_id: sellerId,
+    aadvid: advId,
+  });
+  const signed = buildSignedParams(cookie);
+  Object.entries(signed.query).forEach(([k, v]) => queryString.set(k, v));
+
+  const now = new Date();
+  const bkk = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+  const startTime = bkk.toISOString().slice(0, 19).replace("T", " ");
+
+  const payload = {
+    campaign_info: {
+      campaign_id: "",
+      campaign_name: input.campaignName,
+      budget_mode: 0,
+      budget: input.budget,
+      gmv_roi_mode: 0,
+      shop_automation_type: 2,
+      shop_image_aigc_mode: 0,
+    },
+    ad_info: {
+      name: `กลุ่มโฆษณา_${bkk.toISOString().slice(5, 16).replace(/[-T:]/g, "")}`,
+      campaign_id: "",
+      ad_id: "",
+      inventory_flow_type: 1,
+      inventory_flow: [3000],
+      budget_mode: 0,
+      budget: input.budget,
+      roas_bid: input.roi,
+      pricing: 9,
+      optimize_goal: 111,
+      external_action: 96,
+      external_type: 304,
+      promotion_flow_type: 2,
+      product_source: 2,
+      product_bid_type: 1,
+      product_platform_id: "",
+      product_video_selection_type: 1,
+      shopping_inventory_type: 1,
+      deep_bid_type: 108,
+      flow_control_mode: 1,
+      cpa_skip_first_phrase: 1,
+      compensation_activity_type: 3,
+      country: "TH",
+      shop_id: shopId,
+      shop_authorized_bc: "",
+      shop_type: 1,
+      custom_tz_id: "7473426712694374408",
+      custom_tz_type: 2,
+      start_time: startTime,
+      schedule_type: 1,
+      identity_list: input.identityList,
+      shop_live_video_identity_list: [],
+      pre_item_list: [],
+      key_live_days: [],
+      shop_video_filters: [],
+      enable_shop_video_exclusion_filter: true,
+      is_comment_disable: 0,
+    },
+    risk_info: defaultRiskInfo(),
+  };
+
+  try {
+    const response = await fetch(`${SELLER_ORIGIN}${CREATE_PATH}?${queryString.toString()}`, {
+      method: "POST",
+      headers: sellerHeaders(cookie, signed.headers),
+      body: JSON.stringify(payload),
+      cache: "no-store",
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data?.code !== 0) {
+      return { ok: false, error: data?.msg ?? "สร้างแคมเปญ Live TikTok ไม่สำเร็จ" };
+    }
+    const campaignId = String(data?.data?.campaign_id ?? data?.data?.campaign_info?.campaign_id ?? "");
+    return { ok: true, campaignId };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "เชื่อมต่อ TikTok ไม่สำเร็จ" };
+  }
+}
+
 export async function updateTikTokCampaignBudget(
   cookieValue: string,
   ids: { sellerId: string; shopId: string; advertiserId: string },

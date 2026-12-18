@@ -15,7 +15,55 @@ export function CampaignsView({
   const [selectedAccountId, setSelectedAccountId] = useState<string>(accounts[0]?.id ? String(accounts[0].id) : "");
   const [syncing, setSyncing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [showCreate, setShowCreate] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newBudget, setNewBudget] = useState("500");
+  const [newRoi, setNewRoi] = useState("2.5");
+  const [identities, setIdentities] = useState<Array<{ id: string; name: string; identity_payload: Record<string, unknown> }>>([]);
+  const [selectedIdentityId, setSelectedIdentityId] = useState("");
+  const [creating, setCreating] = useState(false);
   const [message, setMessage] = useState("");
+
+  async function openCreate() {
+    const nextShow = !showCreate;
+    setShowCreate(nextShow);
+    const targetId = Number(selectedAccountId || accounts[0]?.id || 0);
+    if (nextShow && targetId) {
+      const res = await fetch(`/api/tiktok/live-identities?account_id=${targetId}`);
+      const data = await res.json().catch(() => ({}));
+      if (data.ok && Array.isArray(data.identities)) {
+        setIdentities(data.identities);
+        if (data.identities[0]?.id) setSelectedIdentityId(data.identities[0].id);
+      }
+    }
+  }
+
+  async function handleCreate(event: React.FormEvent) {
+    event.preventDefault();
+    const targetId = Number(selectedAccountId || accounts[0]?.id || 0);
+    if (!targetId) return setMessage("กรุณาเชื่อมต่อร้านค้า TikTok ก่อน");
+    setCreating(true);
+    setMessage("");
+    const chosen = identities.find((i) => i.id === selectedIdentityId);
+    const res = await fetch("/api/tiktok/campaigns/live", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tt_account_id: targetId,
+        campaign_name: newName,
+        budget: Number(newBudget),
+        roi: Number(newRoi),
+        identity_list: chosen ? [chosen.identity_payload] : [],
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    setCreating(false);
+    if (!res.ok || !data.ok) return setMessage(data.error ?? "สร้างแคมเปญ Live ไม่สำเร็จ");
+    setNewName("");
+    setShowCreate(false);
+    setMessage(`สร้างแคมเปญ Live (${data.campaign_id || "สำเร็จ"}) แล้ว`);
+    await onReload();
+  }
 
   async function handleSync() {
     const targetId = Number(selectedAccountId || accounts[0]?.id || 0);
@@ -82,9 +130,43 @@ export function CampaignsView({
           >
             {syncing ? "กำลังซิงค์..." : "ซิงค์แคมเปญจาก TikTok"}
           </button>
+          <button
+            onClick={openCreate}
+            disabled={accounts.length === 0}
+            className="h-10 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+          >
+            + สร้างแคมเปญ Live
+          </button>
         </div>
         {message && <span className="text-xs font-bold text-blue-700">{message}</span>}
       </div>
+
+      {showCreate && (
+        <form onSubmit={handleCreate} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm grid gap-3 sm:grid-cols-5 items-end">
+          <label className="text-xs font-bold text-slate-600">
+            ชื่อแคมเปญ Live
+            <input required value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="เช่น LIVE GMV Max" className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-sm font-normal" />
+          </label>
+          <label className="text-xs font-bold text-slate-600">
+            บัญชี Live
+            <select value={selectedIdentityId} onChange={(e) => setSelectedIdentityId(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-normal">
+              {identities.length === 0 && <option value="">อัตโนมัติตามร้าน</option>}
+              {identities.map((id) => <option key={id.id} value={id.id}>{id.name}</option>)}
+            </select>
+          </label>
+          <label className="text-xs font-bold text-slate-600">
+            งบต่อวัน (บาท)
+            <input required type="number" min={100} value={newBudget} onChange={(e) => setNewBudget(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-sm font-normal" />
+          </label>
+          <label className="text-xs font-bold text-slate-600">
+            Target ROI
+            <input required type="number" step="0.1" min={0.5} value={newRoi} onChange={(e) => setNewRoi(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-sm font-normal" />
+          </label>
+          <button disabled={creating} className="h-10 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50">
+            {creating ? "กำลังสร้าง..." : "ยืนยันสร้าง Live"}
+          </button>
+        </form>
+      )}
 
       <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
         <table className="w-full min-w-[920px] text-left text-sm">
